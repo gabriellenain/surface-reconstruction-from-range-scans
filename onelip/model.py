@@ -1,9 +1,4 @@
-"""1-Lipschitz implicit field f(x) = v^T Phi(A gamma_L(x)) + beta  (paper Sec. 3.4, App. A.3).
-
-Phi interleaves 1-Lipschitz blocks (CPL, or Sandwich as the App. C.3 variant) with
-MaxMin activations; A is zero-padding to the hidden width and v is unit-norm.
-gamma_L is the Fourier positional encoding of level L (L = 0: identity).
-"""
+"""1-Lipschitz implicit field."""
 from __future__ import annotations
 
 import math
@@ -14,11 +9,7 @@ from torch import Tensor, nn
 
 
 class ConvexPotentialLayer(nn.Module):
-    """CPL block (Meunier et al. 2022): l(x) = x - (2/||W||^2) W^T relu(Wx + b).
-
-    ||W||_2 is estimated by one power-iteration step per gradient step; no-grad
-    calls (sphere tracing) reuse the cached estimate.
-    """
+    """x - 2/||W||^2 W^T relu(Wx + b)  (Meunier et al. 2022)."""
 
     def __init__(self, dim: int) -> None:
         super().__init__()
@@ -49,7 +40,6 @@ class ConvexPotentialLayer(nn.Module):
 
 
 def _rectangular_cayley(weight: Tensor) -> Tensor:
-    """Row-orthogonal Cayley map used by the dense Sandwich construction."""
     rows, cols = weight.shape
     if cols < rows:
         return _rectangular_cayley(weight.t()).t()
@@ -61,12 +51,7 @@ def _rectangular_cayley(weight: Tensor) -> Tensor:
 
 
 class SandwichLayer(nn.Module):
-    """Dense 1-Lipschitz Sandwich layer (Wang & Manchester 2023):
-    x -> sqrt(2) A^T Psi relu(sqrt(2) Psi^-1 B x + b), with Q = [A B] row-orthogonal.
-
-    Q is cached in a buffer and refreshed once per optimizer update, so the many
-    no-grad sphere-tracing calls at fixed parameters do not recompute it.
-    """
+    """Sandwich layer (Wang & Manchester 2023)."""
 
     def __init__(self, dim: int) -> None:
         super().__init__()
@@ -85,8 +70,6 @@ class SandwichLayer(nn.Module):
 
     @torch.no_grad()
     def refresh_cache(self) -> None:
-        """Bring _q_buf up to date. Called eagerly before every CUDA-graph replay,
-        since a replay skips the Python-side version check."""
         version = (self.weight._version, self.alpha._version)
         if self._cache_version != version:
             self._q_buf.copy_(self.matrix())
@@ -109,7 +92,6 @@ class SandwichLayer(nn.Module):
 
 
 class MaxMin(nn.Module):
-    """GroupSort-2: sorts coordinates in pairs. Norm-preserving, 1-Lipschitz."""
 
     def forward(self, x: Tensor) -> Tensor:
         pairs = x.view(*x.shape[:-1], -1, 2)
@@ -117,11 +99,7 @@ class MaxMin(nn.Module):
 
 
 class FTheta(nn.Module):
-    """The implicit field. `multires` is the PE level L (0 = no encoding).
-
-    `output_scale` divides the output; --rescale-every lowers it so that the sampled
-    max ||grad f|| is 1 (paper Sec. 3.5). It is a float, not part of the state_dict.
-    """
+    """multires = PE level L (0: no encoding)."""
 
     def __init__(self, hidden: int = 256, depth: int = 8, multires: int = 0,
                  architecture: str = "cpl") -> None:
@@ -156,7 +134,6 @@ class FTheta(nn.Module):
                                  self.head_weight / self.head_weight.norm().clamp(min=1e-6))
 
     def encode(self, x: Tensor) -> Tensor:
-        """gamma_L(x) = [x, sin(2^k x), cos(2^k x)]_{k<L}, zero-padded to `hidden`."""
         if self.multires > 0:
             xb = x.unsqueeze(-2) * self.freq_bands.to(x.dtype).unsqueeze(-1)
             sin_cos = torch.stack((torch.sin(xb), torch.cos(xb)), dim=-2)
@@ -174,11 +151,7 @@ class FTheta(nn.Module):
 
     @torch.no_grad()
     def geometric_init(self, radius: float, n_samples: int = 16384, seed: int = 1234) -> None:
-        """Closed-form sphere init (paper App. A.3): keep the random blocks and solve
-        the head (v, beta) by least squares so that f(x) ~ ||x|| - radius, then
-        unit-normalise v. Only accurate for CPL without PE; the other configurations
-        are fitted to the sphere by SGD in fit.py.
-        """
+        """Least-squares fit of the head to ||x|| - radius (CPL without PE only)."""
         device = self.head_weight.device
         bound = radius * 1.5
         g = torch.Generator(device="cpu").manual_seed(seed)
@@ -186,18 +159,16 @@ class FTheta(nn.Module):
         h = self.net(self.encode(x))
         target = self.output_scale * (x.norm(dim=-1) - radius)
         A = torch.cat([h, torch.ones(n_samples, 1, device=device)], dim=-1)
-        # float64 SVD solver on CPU: the default float32 lstsq is not run-to-run
-        # deterministic, so the same seed would not give the same init.
+        # float32 lstsq is not deterministic
         sol = torch.linalg.lstsq(A.double().cpu(), target.double().cpu(),
                                  driver="gelsd").solution.float().to(device)
         w, b = sol[:-1], sol[-1]
         wn = w.norm().clamp(min=1e-6)
         self.head_weight.copy_(w)
         self._head_w_buf.copy_(w / wn)
-        # forward() evaluates <h, w>/||w|| + b, so b is divided by ||w|| too: the zero
-        # set stays at `radius` and the slope is 1/||w|| (~1 for CPL).
+        # forward() normalises w, so b is scaled too to keep the zero set at radius
         self.head_bias.copy_((b / wn).reshape(1))
-        print(f"  geometric_init  r={radius:.4f}  ||w||={wn.item():.3f} (~1 = eikonal)")
+        print(f"geometric_init: r={radius:.4f} ||w||={wn.item():.3f}")
 
 
 def make_model(hidden: int = 256, depth: int = 8, multires: int = 0,

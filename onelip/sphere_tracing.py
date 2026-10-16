@@ -1,4 +1,4 @@
-"""Sphere tracing with the implicit (IDR) gradient through the first hit (paper Sec. 3.3)."""
+"""Sphere tracing with the implicit gradient at the first hit."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,16 +11,14 @@ from .model import FTheta
 
 @dataclass
 class TraceConfig:
-    iters: int = 192                  # max sphere-tracing iterations K
-    eps: float = 5e-4                 # hit when |f| < eps
-    t_far: float = 5.0                # rays beyond this depth are misses
-    newton_steps: int = 2             # Newton refinement steps on hit rays
-    bsphere_start_radius: float = 0.0  # > 0: start each ray where it enters this sphere
+    iters: int = 192
+    eps: float = 5e-4
+    t_far: float = 5.0
+    newton_steps: int = 2
+    bsphere_start_radius: float = 0.0  # start rays on this sphere if > 0
 
 
 def ray_sphere_entry(o: Tensor, d: Tensor, R: float) -> Tensor:
-    """Near intersection depth of each ray (|d| = 1) with the origin-centred sphere of
-    radius R; 0 for rays that miss it or start inside."""
     b = (o * d).sum(-1)
     c = (o * o).sum(-1) - R * R
     disc = b * b - c
@@ -31,8 +29,7 @@ def ray_sphere_entry(o: Tensor, d: Tensor, R: float) -> Tensor:
 @torch.no_grad()
 def _refine_bracketed_roots(f, o: Tensor, d: Tensor, t_lo: Tensor, t_hi: Tensor,
                             mask: Tensor, steps: int) -> Tensor:
-    """Safeguarded Newton inside a sign-change interval (for PE fields, which are not
-    1-Lipschitz, so a sphere-tracing step can overshoot the surface)."""
+    """Newton inside a sign-change interval (PE fields can overshoot)."""
     if steps <= 0 or not mask.any():
         return 0.5 * (t_lo + t_hi)
     lo = torch.minimum(t_lo, t_hi).clone()
@@ -60,8 +57,6 @@ def _refine_bracketed_roots(f, o: Tensor, d: Tensor, t_lo: Tensor, t_hi: Tensor,
 
 def _newton_step(f: FTheta, o: Tensor, d: Tensor, t: Tensor, gate: Tensor,
                  eps: float) -> Tensor:
-    """One Newton step on g(t) = f(o + t d) with the analytic g' = grad f . d, the
-    correction clamped to +-3 eps so a near-grazing ray cannot overshoot."""
     with torch.enable_grad():
         x = (o + t.unsqueeze(-1) * d).detach().requires_grad_(True)
         fx = f(x)
@@ -74,16 +69,7 @@ def _newton_step(f: FTheta, o: Tensor, d: Tensor, t: Tensor, gate: Tensor,
 
 def trace_idr(f: FTheta, o: Tensor, d: Tensor, cfg: TraceConfig,
               trace_field=None) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    """First hit of each ray (o, d), differentiable w.r.t. the field parameters.
-
-    A no-grad sphere trace finds x*, then the implicit function theorem attaches the
-    gradient without backpropagating through the trace (Yariv et al. 2020):
-        x_theta = x* - f(x*) / (n . d) * d,   n = grad_x f(x*) (detached).
-    Only rays still marching are evaluated at each iteration (active-ray compaction).
-    `trace_field` (a GraphedTraceField) replaces f for the no-grad field calls only.
-
-    Returns x_theta (B,3), t (B,) detached, hit (B,) bool, n = grad_x f(x*) (B,3).
-    """
+    """Returns x_theta (differentiable, IDR), t, hit, normal."""
     B = o.shape[0]
     field = trace_field if trace_field is not None else f
     use_bracket = f.multires > 0

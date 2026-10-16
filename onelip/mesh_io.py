@@ -1,4 +1,4 @@
-"""Marching cubes on the DiGS grid, and Chamfer / normal consistency against a GT mesh."""
+"""Mesh extraction and Chamfer / normal consistency."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,14 +11,7 @@ from .model import FTheta
 
 def save_mc_mesh(f: FTheta, out: Path, points: np.ndarray, res: int, device: str,
                  eps: float = 0.1) -> tuple[int, int]:
-    """Extract the zero level set on the marching-cubes grid of DiGS.
-
-    The grid is derived from the input `points` (same frame as f): normalise by the
-    centroid and the max absolute coordinate, take the tight bbox padded by `eps`,
-    put `res` samples along its SHORTEST axis and use the same cubic cell on the
-    other two. (DiGS builds the coordinates in float16; we use float32.)
-    The mesh is written in the frame of f.
-    """
+    """Marching cubes on the DiGS grid: `res` samples along the shortest bbox axis."""
     from skimage.measure import marching_cubes
     import trimesh
 
@@ -54,8 +47,7 @@ def save_mc_mesh(f: FTheta, out: Path, points: np.ndarray, res: int, device: str
 
 
 def compute_chamfer(gt_mesh, pred_mesh_path: Path, n_points: int = 100_000) -> dict:
-    """Symmetric Chamfer (unsquared, 0.5 (acc + comp)) and normal consistency between
-    a GT trimesh and the largest connected component of the predicted mesh."""
+    """Chamfer and normal consistency on the largest component of the prediction."""
     import trimesh
     from scipy.spatial import cKDTree
 

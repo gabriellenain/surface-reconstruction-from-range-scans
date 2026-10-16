@@ -1,13 +1,4 @@
-"""CUDA-graph replay of the no-gradient field calls made while sphere tracing.
-
-Late in a trace only a few rays are still active, so each iteration is a handful
-of tiny GEMMs dominated by kernel-launch overhead. Capturing the field forward once
-per batch size and replaying it removes that overhead (~1.7-2x faster training).
-
-Rows of the field are independent, so a batch padded up to its power-of-two bucket
-gives the same values per row up to GEMM rounding: results are float32 throughout
-but not bit-identical to the eager path.
-"""
+"""CUDA-graph replay of the no-grad field calls during tracing."""
 from __future__ import annotations
 
 import torch
@@ -20,8 +11,7 @@ class GraphedTraceField:
         self.max_bucket = max_bucket
         self.exact_sizes = frozenset(exact_sizes)
         self._graphs: dict[int, tuple[Tensor, Tensor, torch.cuda.CUDAGraph, float]] = {}
-        # Sandwich layers cache Q in a buffer through Python-side logic that a replay
-        # skips, so it is refreshed eagerly before every replay.
+        # replay skips the Python-side cache update of Sandwich layers
         self._cached_layers = [m for m in field.modules() if hasattr(m, "refresh_cache")]
 
     @torch.no_grad()
@@ -47,9 +37,7 @@ class GraphedTraceField:
         static_x, static_y, graph, scale_cap = self._graphs[bucket]
         static_x[:n].copy_(x)
         graph.replay()
-        # The graph froze output_scale at capture time. Rescaling only divides the
-        # output, so a changed scale is corrected here instead of recapturing.
-        # The clone matters: the next replay overwrites static_y.
+        # output_scale may have changed since capture (rescaling)
         scale_now = float(self.field.output_scale)
         if scale_now == scale_cap:
             return static_y[:n].clone()
