@@ -186,7 +186,10 @@ class FTheta(nn.Module):
         h = self.net(self.encode(x))
         target = self.output_scale * (x.norm(dim=-1) - radius)
         A = torch.cat([h, torch.ones(n_samples, 1, device=device)], dim=-1)
-        sol = torch.linalg.lstsq(A, target).solution
+        # float64 SVD solver on CPU: the default float32 lstsq is not run-to-run
+        # deterministic, so the same seed would not give the same init.
+        sol = torch.linalg.lstsq(A.double().cpu(), target.double().cpu(),
+                                 driver="gelsd").solution.float().to(device)
         w, b = sol[:-1], sol[-1]
         wn = w.norm().clamp(min=1e-6)
         self.head_weight.copy_(w)
