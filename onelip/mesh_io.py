@@ -27,7 +27,9 @@ def save_mc_mesh(f: FTheta, out: Path, points: np.ndarray, res: int, device: str
             for i in range(3)]
     shape = tuple(len(a) for a in axes)
 
-    gx, gy, gz = np.meshgrid(*axes, indexing="ij")
+    # DiGS queries the grid in float16
+    gx, gy, gz = np.meshgrid(*[a.astype(np.float16).astype(np.float64) for a in axes],
+                             indexing="ij")
     grid = np.stack([gx.ravel(), gy.ravel(), gz.ravel()], axis=1) * scale + cp
     grid_t = torch.from_numpy(grid.astype(np.float32)).to(device)
     vals = []
