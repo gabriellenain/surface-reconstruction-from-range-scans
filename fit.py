@@ -1,4 +1,3 @@
-"""Fit a 1-Lipschitz field to a range scan and extract its mesh."""
 from __future__ import annotations
 
 import argparse
@@ -20,7 +19,6 @@ INITS = Path(__file__).parent / "inits"
 
 
 def load_scan(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """Sensors and points, centred and scaled to radius 1 unless the file gives obj_r."""
     z = np.load(path)
     o, p = z["o"].astype(np.float64), z["p"].astype(np.float64)
     if "obj_r" in z:
@@ -39,7 +37,6 @@ def huber_delta(p: np.ndarray) -> float:
 
 
 def max_slope(f, p: torch.Tensor, n: int = 32768, chunk: int = 8192) -> float:
-    """Largest |grad f| over probes drawn half in the initial ball, half near the points."""
     v = torch.randn(n // 2, 3, device=p.device)
     v = v / v.norm(dim=-1, keepdim=True).clamp_min(1e-9)
     v = v * R_INIT * torch.rand(n // 2, 1, device=p.device).pow(1.0 / 3.0)
