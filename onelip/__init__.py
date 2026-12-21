@@ -1,7 +1,5 @@
-from .model import FTheta, make_model
-from .sphere_tracing import TraceConfig, trace_idr
-from .trace_graph import GraphedTraceField
-from .mesh_io import save_mc_mesh, compute_chamfer
+from .mesh_io import save_mc_mesh
+from .model import LipschitzMLP
+from .sphere_tracing import SphereTracer
 
-__all__ = ["FTheta", "make_model", "TraceConfig", "trace_idr", "GraphedTraceField",
-           "save_mc_mesh", "compute_chamfer"]
+__all__ = ["LipschitzMLP", "SphereTracer", "save_mc_mesh"]

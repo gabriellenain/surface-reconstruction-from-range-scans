@@ -12,7 +12,8 @@ import torch
 import torch.nn.functional as F
 from scipy.spatial import cKDTree
 
-from onelip import GraphedTraceField, TraceConfig, make_model, save_mc_mesh, trace_idr
+from onelip import LipschitzMLP, SphereTracer, save_mc_mesh
+from onelip.sphere_tracing import sphere_entry
 
 R_INIT = 1.0499082505702972     # initial sphere, for a scene of radius 1
 INITS = Path(__file__).parent / "inits"
@@ -68,7 +69,7 @@ def fit(o: torch.Tensor, p: torch.Tensor, args) -> torch.nn.Module:
     n = len(o)
     batch = args.batch or (n if n <= 32768 else 16384)
 
-    f = make_model(multires=args.L).to(device)
+    f = LipschitzMLP(args.L).to(device)
     if args.L == 0:
         f.geometric_init(R_INIT)
     else:
@@ -77,11 +78,9 @@ def fit(o: torch.Tensor, p: torch.Tensor, args) -> torch.nn.Module:
             raise SystemExit(f"no sphere initialization for L={args.L}")
         f.load_state_dict(torch.load(init, map_location=device))
 
-    cfg = TraceConfig(iters=args.iters, eps=args.eps, bsphere_start_radius=R_INIT,
-                      t_far=1.3 * float(t_obs.max()) + 2 * R_INIT)
-    field = None
-    if args.trace_graph and device.type == "cuda":
-        field = GraphedTraceField(f, exact_sizes=(batch,) if batch <= 16384 else ())
+    t_start = sphere_entry(o, d, R_INIT)
+    trace = SphereTracer(f, 1.3 * float(t_obs.max()) + 2 * R_INIT, args.eps, args.iters,
+                         batch if device.type == "cuda" else None)
     opt = torch.optim.Adam(f.parameters(), lr=args.lr)
 
     t0 = time.time()
@@ -90,16 +89,15 @@ def fit(o: torch.Tensor, p: torch.Tensor, args) -> torch.nn.Module:
             slope = max_slope(f, p)
             if math.isfinite(slope) and abs(1 / max(slope, 1e-6) - 1) > 1e-3:
                 f.output_scale *= max(slope, 1e-6)
-                cfg.eps = args.eps / f.output_scale
         for group in opt.param_groups:
             group["lr"] = learning_rate(step, args.steps, args.lr, args.warmup)
 
         if batch < n:
             idx = torch.randint(0, n, (batch,), device=device)
-            ob, db, tb = o[idx], d[idx], t_obs[idx]
+            ob, db, tb, ts = o[idx], d[idx], t_obs[idx], t_start[idx]
         else:
-            ob, db, tb = o, d, t_obs
-        x, _, hit, normal = trace_idr(f, ob, db, cfg, trace_field=field)
+            ob, db, tb, ts = o, d, t_obs, t_start
+        x, hit, normal = trace(ob, db, ts)
         residual = ((x - ob) * db).sum(-1) - tb
         cos = (F.normalize(normal, dim=-1) * db).sum(-1).abs()
         valid = hit & (cos > args.grazing_cos)
@@ -136,8 +134,6 @@ def main() -> None:
     ap.add_argument("--eps", type=float, default=5e-4, help="sphere tracing tolerance")
     ap.add_argument("--grazing-cos", type=float, default=0.1)
     ap.add_argument("--rescale-every", type=int, default=50, help="0 keeps the certified field")
-    ap.add_argument("--trace-graph", action=argparse.BooleanOptionalAction, default=True,
-                    help="replay the tracing calls as CUDA graphs")
     ap.add_argument("--mesh-res", type=int, default=512, help="samples along the shortest axis")
     ap.add_argument("--log-every", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
@@ -157,7 +153,7 @@ def main() -> None:
     device = torch.device(args.device)
     to = lambda a: torch.from_numpy(a.astype(np.float32)).to(device)
     f = fit(to(o), to(p), args)
-    torch.save({"model": f.state_dict(), "output_scale": f.output_scale, "L": args.L,
+    torch.save({"model": f.state_dict(), "L": args.L,
                 "centre": centre, "scale": scale}, args.out / "field.pt")
     save_mc_mesh(f, args.out / "mesh.ply", p, args.mesh_res, args.device,
                  centre=centre, scale=scale)

@@ -1,134 +1,110 @@
-"""Sphere tracing with the implicit gradient at the first hit."""
+"""Sphere tracing, differentiable at the first hit."""
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 import torch
 from torch import Tensor
 
-from .model import FTheta
+from .model import LipschitzMLP
+from .trace_graph import GraphedMarch
+
+ACTIVE, HIT, CROSSED = 0, 1, 2      # CROSSED: the step jumped over the surface
 
 
-@dataclass
-class TraceConfig:
-    iters: int = 192
-    eps: float = 5e-4
-    t_far: float = 5.0
-    newton_steps: int = 2
-    bsphere_start_radius: float = 0.0  # start rays on this sphere if > 0
-
-
-def ray_sphere_entry(o: Tensor, d: Tensor, R: float) -> Tensor:
+def sphere_entry(o: Tensor, d: Tensor, radius: float) -> Tensor:
+    """Distance along each ray to a sphere centred at the origin."""
     b = (o * d).sum(-1)
-    c = (o * o).sum(-1) - R * R
-    disc = b * b - c
+    disc = b * b - ((o * o).sum(-1) - radius * radius)
     t = -b - disc.clamp(min=0.0).sqrt()
     return torch.where((disc > 0) & (t > 0), t, torch.zeros_like(t))
 
 
-@torch.no_grad()
-def _refine_bracketed_roots(f, o: Tensor, d: Tensor, t_lo: Tensor, t_hi: Tensor,
-                            mask: Tensor, steps: int) -> Tensor:
-    """Newton inside a sign-change interval (PE fields can overshoot)."""
-    if steps <= 0 or not mask.any():
-        return 0.5 * (t_lo + t_hi)
-    lo = torch.minimum(t_lo, t_hi).clone()
-    hi = torch.maximum(t_lo, t_hi).clone()
-    flo = f(o + lo.unsqueeze(-1) * d)
-    t = 0.5 * (lo + hi)
-    eps_fd = 1e-3
-    for _ in range(steps):
-        x = o + t.unsqueeze(-1) * d
-        fval = f(x)
-        ddir = (f(x + eps_fd * d) - f(x - eps_fd * d)) / (2.0 * eps_fd)
-        sign = torch.where(ddir != 0, ddir.sign(), torch.ones_like(ddir))
-        newton = t - fval / (sign * ddir.abs().clamp(min=1e-6))
-        mid = 0.5 * (lo + hi)
-        inside = (newton > lo) & (newton < hi) & torch.isfinite(newton) & (ddir.abs() > 1e-6)
-        cand = torch.where(inside, newton, mid)
-        fc = f(o + cand.unsqueeze(-1) * d)
-        left = flo * fc <= 0
-        hi = torch.where(mask & left, cand, hi)
-        lo = torch.where(mask & ~left, cand, lo)
-        flo = torch.where(mask & ~left, fc, flo)
-        t = torch.where(mask, cand, t)
-    return t
+class SphereTracer:
+    """Finds the first zero of f along rays.
 
+    On a GPU, `batch` (the number of rays per call) turns on the CUDA-graph version."""
 
-def _newton_step(f: FTheta, o: Tensor, d: Tensor, t: Tensor, gate: Tensor,
-                 eps: float) -> Tensor:
-    with torch.enable_grad():
-        x = (o + t.unsqueeze(-1) * d).detach().requires_grad_(True)
-        fx = f(x)
-        g = torch.autograd.grad(fx.sum(), x)[0]
-    ddir = (g.detach() * d).sum(-1)
-    sign = torch.where(ddir >= 0, torch.ones_like(ddir), -torch.ones_like(ddir))
-    delta = (fx.detach() / (sign * ddir.abs().clamp(min=1e-6))).clamp(-3 * eps, 3 * eps)
-    return t - torch.where(gate, delta, torch.zeros_like(t))
+    def __init__(self, f: LipschitzMLP, t_far: float, eps: float = 5e-4, iters: int = 256,
+                 batch: int | None = None) -> None:
+        self.f, self.t_far, self.eps, self.iters = f, t_far, eps, iters
+        self.graphs = GraphedMarch(self._march, batch) if batch else None
 
+    def _march(self, rays: Tensor) -> Tensor:
+        """One tracing step. The columns are o, d, t, previous t, previous f, status."""
+        od, (t, t_prev, f_prev, status) = rays[:, :6], rays[:, 6:].unbind(1)
+        v = self.f(od[:, :3] + t.unsqueeze(-1) * od[:, 3:])
+        active = (status == ACTIVE) & (t < self.t_far)
+        hit = active & (v.abs() < self.eps / self.f.output_scale)
+        if self.f.L > 0:            # with an encoding, f can be steeper than 1
+            crossed = active & (f_prev * v < 0)
+            status = torch.where(crossed, CROSSED, status)
+            hit = hit & ~crossed
+            active = active & ~crossed
+        status = torch.where(hit, HIT, status)
+        move = active & ~hit
+        state = (torch.where(move, t + v, t), torch.where(move, t, t_prev),
+                 torch.where(move, v, f_prev), status)
+        return torch.cat((od, torch.stack(state, dim=1)), dim=1)
 
-def trace_idr(f: FTheta, o: Tensor, d: Tensor, cfg: TraceConfig,
-              trace_field=None) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    """Returns x_theta (differentiable, IDR), t, hit, normal."""
-    B = o.shape[0]
-    field = trace_field if trace_field is not None else f
-    use_bracket = f.multires > 0
-    t_far = torch.full((B,), cfg.t_far, device=o.device)
+    def _refine(self, rays: Tensor) -> Tensor:
+        """Two Newton steps, or bisections, between the last two positions."""
+        o, d, t0, t1 = rays[:, :3], rays[:, 3:6], rays[:, 7], rays[:, 6]
+        f = lambda t: self.f(o + t.unsqueeze(-1) * d)
+        lo, hi = torch.minimum(t0, t1), torch.maximum(t0, t1)
+        f_lo = f(lo)
+        t = 0.5 * (lo + hi)
+        for _ in range(2):
+            v = f(t)
+            x, h = o + t.unsqueeze(-1) * d, 1e-3
+            slope = (self.f(x + h * d) - self.f(x - h * d)) / (2.0 * h)
+            newton = t - v / torch.where(slope.abs() > 1e-6, slope, 1e-6)
+            inside = (newton > lo) & (newton < hi) & (slope.abs() > 1e-6)
+            t = torch.where(inside, newton, 0.5 * (lo + hi))
+            v = f(t)
+            left = f_lo * v <= 0
+            lo, hi, f_lo = (torch.where(left, lo, t), torch.where(left, t, hi),
+                            torch.where(left, f_lo, v))
+        return t
 
-    with torch.no_grad():
-        if cfg.bsphere_start_radius > 0:
-            t = ray_sphere_entry(o, d, cfg.bsphere_start_radius)
-        else:
-            t = torch.zeros(B, device=o.device)
-        converged = torch.zeros(B, dtype=torch.bool, device=o.device)
-        prev_t = torch.zeros(B, device=o.device)
-        prev_sdf = torch.zeros(B, device=o.device)
-        have_prev = torch.zeros(B, dtype=torch.bool, device=o.device)
-        bracketed = torch.zeros(B, dtype=torch.bool, device=o.device)
-        bracket_lo = torch.zeros(B, device=o.device)
-        bracket_hi = torch.zeros(B, device=o.device)
-        for _ in range(cfg.iters):
-            active = ~(converged | (t >= t_far))
-            idx = active.nonzero(as_tuple=True)[0]
-            if idx.numel() == 0:
-                break
-            active_a = active[idx]
-            t_a = t[idx]
-            sdf_a = field(o[idx] + t_a.unsqueeze(-1) * d[idx])
-            if use_bracket:
-                crossing = active_a & have_prev[idx] & (prev_sdf[idx] * sdf_a < 0)
-                bracket_lo[idx] = torch.where(crossing, prev_t[idx], bracket_lo[idx])
-                bracket_hi[idx] = torch.where(crossing, t_a, bracket_hi[idx])
-                bracketed[idx] = bracketed[idx] | crossing
-                new_conv = active_a & ((sdf_a.abs() < cfg.eps) | bracketed[idx])
-            else:
-                new_conv = active_a & (sdf_a.abs() < cfg.eps)
-            converged[idx] = converged[idx] | new_conv
-            keep = active_a & ~new_conv
-            prev_t[idx] = torch.where(keep, t_a, prev_t[idx])
-            prev_sdf[idx] = torch.where(keep, sdf_a, prev_sdf[idx])
-            have_prev[idx] = have_prev[idx] | keep
-            t[idx] = torch.where(active_a, t_a + torch.where(new_conv, 0.0, sdf_a), t_a)
+    def _polish(self, o: Tensor, d: Tensor, t: Tensor) -> Tensor:
+        """One Newton step along the ray, at most 3 eps long."""
+        with torch.enable_grad():
+            x = (o + t.unsqueeze(-1) * d).requires_grad_(True)
+            v = self.f(x)
+            g = torch.autograd.grad(v.sum(), x)[0]
+        slope = (g * d).sum(-1)
+        sign = torch.where(slope >= 0, 1.0, -1.0)
+        eps = 3 * self.eps / self.f.output_scale
+        return t - (v.detach() / (sign * slope.abs().clamp(min=1e-6))).clamp(-eps, eps)
 
-        if use_bracket and bracketed.any():
-            t = torch.where(bracketed,
-                            _refine_bracketed_roots(field, o, d, bracket_lo, bracket_hi,
-                                                    bracketed, cfg.newton_steps),
-                            t)
-        hit = converged & (t < t_far) & (t >= 0)
-        gate = hit & ~bracketed
-        for _ in range(cfg.newton_steps):
-            t = _newton_step(f, o, d, t, gate, cfg.eps)
+    def __call__(self, o: Tensor, d: Tensor, t_start: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """First hits (differentiable in the weights of f), hit mask and normals."""
+        with torch.no_grad():
+            zero = torch.zeros_like(t_start)
+            rays = torch.cat((o, d, torch.stack((t_start, zero, zero, zero), dim=1)), dim=1)
+            i = 0
+            while i < self.iters:
+                idx = ((rays[:, 9] == ACTIVE) & (rays[:, 6] < self.t_far)).nonzero()[:, 0]
+                if len(idx) == 0:
+                    break
+                # finished rays are dropped after each step, or after 8 when few are left
+                steps = min(8, self.iters - i) if self.graphs and len(idx) <= 1024 else 1
+                rays[idx] = (self.graphs(rays[idx], steps) if self.graphs else
+                             self._march(rays[idx]))
+                i += steps
+            idx = (rays[:, 9] == CROSSED).nonzero()[:, 0]
+            if len(idx):
+                rays[idx, 6] = self._refine(rays[idx])
+            t, status = rays[:, 6].clone(), rays[:, 9]
+            hit = (status != ACTIVE) & (t < self.t_far) & (t >= 0)
+            idx = (hit & (status == HIT)).nonzero()[:, 0]
+            for _ in range(2):
+                t[idx] = self._polish(o[idx], d[idx], t[idx])
 
-    x_star = (o + t.unsqueeze(-1) * d).detach()
-    xr = x_star.requires_grad_(True)
-    with torch.enable_grad():
-        n = torch.autograd.grad(f(xr).sum(), xr)[0].detach()
-    n_dot_d = (n * d).sum(-1)
-    sign = torch.where(n_dot_d != 0, n_dot_d.sign(), torch.ones_like(n_dot_d))
-    n_dot_d = sign * n_dot_d.abs().clamp(min=1e-3)
-    with torch.enable_grad():
-        f_star = f(x_star)
-    correction = torch.where(hit, f_star / n_dot_d, torch.zeros_like(f_star))
-    x_theta = x_star - correction.unsqueeze(-1) * d
-    return x_theta, t, hit, n
+        x = (o + t.unsqueeze(-1) * d).requires_grad_(True)
+        normal = torch.autograd.grad(self.f(x).sum(), x)[0]
+        slope = (normal * d).sum(-1)
+        slope = torch.where(slope != 0, slope.sign(), 1.0) * slope.abs().clamp(min=1e-3)
+        # implicit function theorem: dt = -df / slope
+        x = x.detach()
+        step = torch.where(hit, self.f(x) / slope, 0.0)
+        return x - step.unsqueeze(-1) * d, hit, normal

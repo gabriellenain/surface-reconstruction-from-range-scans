@@ -72,7 +72,7 @@ This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settin
 
 - For heavy noise, use `--L 0`. For clean, dense scans, try `--L 6`.
 - The Huber threshold is set from the point spacing: 0.005 if the scan has outliers, 0.05 otherwise. Set it by hand with `--huber-delta`.
-- Tracing calls are replayed as CUDA graphs, which makes training 1.7 to 2 times faster on an RTX 6000. Rounding then differs slightly from plain PyTorch; `--no-trace-graph` turns it off.
+- Tracing calls are replayed as CUDA graphs, which makes training 1.7 to 2 times faster on an RTX 6000. Rounding then differs slightly from plain PyTorch.
 - Sphere tracing stops after 256 iterations at most, as in our runs (the paper states 192). With rescaling, rays need 18 (`L=0`) to 43 (`L=6`) iterations on average.
 - The incidence weights are divided by their batch mean, so that they do not change the scale of the loss.
 - Meshes use 512 samples along the shortest side, as in the paper. Lower `--mesh-res` if memory is short.
@@ -86,7 +86,7 @@ onelip/
   model.py           1-Lipschitz field, positional encoding
   sphere_tracing.py  sphere tracing, implicit gradient at the first hit
   trace_graph.py     CUDA-graph replay of the tracing calls
-  mesh_io.py         marching cubes, Chamfer distance and normal consistency
+  mesh_io.py         marching cubes
 ```
 
 The scripts that generate the benchmark scans and the paper's evaluation are not included.

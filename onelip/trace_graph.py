@@ -1,44 +1,48 @@
-"""CUDA-graph replay of the no-grad field calls during tracing."""
+"""Tracing steps as compiled CUDA graphs."""
 from __future__ import annotations
 
 import torch
 from torch import Tensor
 
 
-class GraphedTraceField:
-    def __init__(self, field, max_bucket: int = 4096, exact_sizes: tuple[int, ...] = ()) -> None:
-        self.field = field
-        self.max_bucket = max_bucket
-        self.exact_sizes = frozenset(exact_sizes)
-        self._graphs: dict[int, tuple[Tensor, Tensor, torch.cuda.CUDAGraph, float]] = {}
-        # replay skips the Python-side cache update of Sandwich layers
-        self._cached_layers = [m for m in field.modules() if hasattr(m, "refresh_cache")]
+class GraphedMarch:
+    """Replays calls of fn on a batch of rays, padded to a few fixed sizes."""
 
-    @torch.no_grad()
-    def __call__(self, x: Tensor) -> Tensor:
-        for m in self._cached_layers:
-            m.refresh_cache()
-        n = x.shape[0]
-        if not x.is_cuda or n == 0 or (n > self.max_bucket and n not in self.exact_sizes):
-            return self.field(x)
-        bucket = n if n in self.exact_sizes else 1 << (n - 1).bit_length()
-        if bucket not in self._graphs:
-            static_x = torch.zeros((bucket, x.shape[-1]), device=x.device, dtype=x.dtype)
-            side = torch.cuda.Stream(device=x.device)
-            side.wait_stream(torch.cuda.current_stream(x.device))
-            with torch.cuda.stream(side):
-                for _ in range(3):
-                    self.field(static_x)
-            torch.cuda.current_stream(x.device).wait_stream(side)
-            graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(graph):
-                static_y = self.field(static_x)
-            self._graphs[bucket] = (static_x, static_y, graph, float(self.field.output_scale))
-        static_x, static_y, graph, scale_cap = self._graphs[bucket]
-        static_x[:n].copy_(x)
+    def __init__(self, fn, batch: int) -> None:
+        self.fn = fn
+        self.sizes = sorted({(batch * q) >> (k + 3) for k in range(7) for q in (5, 6, 7, 8)} - {0})
+        self.graphs: dict[tuple[int, int], tuple[Tensor, Tensor, torch.cuda.CUDAGraph]] = {}
+        # one compiled version per size; torch keeps only 8 by default
+        torch.compiler.reset()
+        torch._dynamo.config.cache_size_limit = max(64, torch._dynamo.config.cache_size_limit)
+        self.compiled = torch.compile(fn, dynamic=False)
+
+    def _run(self, rays: Tensor, steps: int) -> Tensor:
+        for _ in range(steps):
+            rays = self.fn(rays)
+        return rays
+
+    def _capture(self, size: int, steps: int, columns: int, device) -> None:
+        buf = torch.zeros(size, columns, device=device)
+        try:
+            self.compiled(buf)
+            self.fn = self.compiled
+        except Exception as e:
+            print(f"torch.compile failed, tracing will be slower ({type(e).__name__})")
+            self.compiled = self.fn
+        self._run(buf, 1)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            out = self._run(buf, steps)
+        self.graphs[size, steps] = (buf, out, graph)
+
+    def __call__(self, rays: Tensor, steps: int) -> Tensor:
+        n = len(rays)
+        size = next(s for s in self.sizes if s >= n)
+        if (size, steps) not in self.graphs:
+            self._capture(size, steps, rays.shape[1], rays.device)
+        buf, out, graph = self.graphs[size, steps]
+        buf[:n] = rays
+        buf[n:, -1] = 1             # padding rows do not move
         graph.replay()
-        # output_scale may have changed since capture (rescaling)
-        scale_now = float(self.field.output_scale)
-        if scale_now == scale_cap:
-            return static_y[:n].clone()
-        return static_y[:n] * (scale_cap / scale_now)
+        return out[:n]
