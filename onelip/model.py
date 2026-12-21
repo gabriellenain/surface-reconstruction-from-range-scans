@@ -15,7 +15,6 @@ class ConvexPotentialLayer(nn.Module):
         self.register_buffer("_sigma_sq_buf", torch.ones(1))
 
     def _sigma_sq(self) -> Tensor:
-        """||W||^2 by one power iteration, or its last value when gradients are off."""
         if not torch.is_grad_enabled():
             return self._sigma_sq_buf
         w = self.weight
@@ -86,7 +85,6 @@ class LipschitzMLP(nn.Module):
         x = ((2 * torch.rand(n_samples, 3, generator=g) - 1) * (1.5 * radius)).to(device)
         A = torch.cat([self.net(self.encode(x)), torch.ones(n_samples, 1, device=device)], dim=-1)
         target = x.norm(dim=-1) - radius
-        # float32 lstsq is not deterministic
         sol = torch.linalg.lstsq(A.double().cpu(), target.double().cpu(),
                                  driver="gelsd").solution.float().to(device)
         w, b = sol[:-1], sol[-1]
