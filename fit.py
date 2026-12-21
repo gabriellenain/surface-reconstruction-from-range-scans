@@ -131,7 +131,7 @@ def main() -> None:
     ap.add_argument("--warmup", type=int, default=500)
     ap.add_argument("--batch", type=int, default=0,
                     help="rays per step; default: all of them, or 16384 for scans above 32768")
-    ap.add_argument("--iters", type=int, default=192, help="sphere tracing iterations")
+    ap.add_argument("--iters", type=int, default=256, help="sphere tracing iterations")
     ap.add_argument("--eps", type=float, default=5e-4, help="sphere tracing tolerance")
     ap.add_argument("--grazing-cos", type=float, default=0.1)
     ap.add_argument("--rescale-every", type=int, default=50, help="0 keeps the certified field")

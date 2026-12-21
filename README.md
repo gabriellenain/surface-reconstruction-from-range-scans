@@ -81,7 +81,7 @@ Please cite the original datasets if you use these scans.
 python fit.py scan.npz --out runs/scan
 ```
 
-This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settings `config.json`. The defaults are the settings given in the paper for `L=2`.
+This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settings `config.json`. The defaults are the settings used for `L=2` in the paper.
 
 Settings of the paper for `L=2`:
 
