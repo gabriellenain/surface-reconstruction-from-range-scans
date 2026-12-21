@@ -1,10 +1,4 @@
-"""Rebuild the SRB and ShapeNet scans of the paper from the data released by their authors.
-
-    python prepare_data.py srb         -> data/srb
-    python prepare_data.py shapenet    -> data/shapenet
-"""
 from __future__ import annotations
-
 import argparse
 import io
 import math
@@ -30,7 +24,6 @@ SIGMA = 0.005       # ShapeNet noise, in the units of the watertight meshes
 
 
 class RemoteFile(io.RawIOBase):
-    """Part of a remote file, read by HTTP ranges, so that archives are not downloaded whole."""
 
     def __init__(self, url: str, start: int = 0, size: int | None = None):
         self.url, self.start, self.pos = url, start, 0
@@ -71,7 +64,6 @@ class RemoteFile(io.RawIOBase):
 
 
 def open_zip(url: str, inner: str | None = None) -> zipfile.ZipFile:
-    """A remote zip, or the uncompressed zip `inner` stored inside it."""
     raw = RemoteFile(url)
     archive = zipfile.ZipFile(io.BufferedReader(raw, 1 << 20))
     if inner is None:
@@ -84,7 +76,6 @@ def open_zip(url: str, inner: str | None = None) -> zipfile.ZipFile:
 
 
 def load_mesh(data: bytes) -> tuple[trimesh.Trimesh, np.ndarray, float]:
-    """An .off mesh with the centre and scale that map it into the unit sphere."""
     mesh = trimesh.load(io.BytesIO(data), file_type="off", force="mesh")
     centre = 0.5 * (mesh.vertices.min(0) + mesh.vertices.max(0))
     return mesh, centre, float(np.linalg.norm(mesh.vertices - centre, axis=1).max())
@@ -177,8 +168,6 @@ def make_srb(out: Path) -> None:
 
 
 # ----------------------------------------------------------- ShapeNet
-# Python version of the `scan` tool of github.com/raphaelsulzer/mesh-tools (MIT licence), with the
-# random numbers of the C++ libraries it uses, so that the scans are the same.
 
 class Rand48:
     """boost::rand48, used by CGAL to draw the sensors and the targets."""
