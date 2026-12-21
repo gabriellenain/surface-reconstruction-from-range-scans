@@ -10,15 +10,17 @@ from .model import FTheta
 
 
 def save_mc_mesh(f: FTheta, out: Path, points: np.ndarray, res: int, device: str,
-                 eps: float = 0.1) -> tuple[int, int]:
-    """Marching cubes on the DiGS grid: `res` samples along the shortest bbox axis."""
+                 eps: float = 0.1, centre=0.0, scale: float = 1.0) -> tuple[int, int]:
+    """Marching cubes on the DiGS grid: `res` samples along the shortest bbox axis.
+
+    The mesh is written as scale * x + centre."""
     from skimage.measure import marching_cubes
     import trimesh
 
     p = np.asarray(points, dtype=np.float64)
     cp = p.mean(0)
-    scale = float(np.abs(p - cp).max())
-    q = (p - cp) / scale
+    half = float(np.abs(p - cp).max())
+    q = (p - cp) / half
     bbox = np.array([q.min(0), q.max(0)]).T
     sa = int(np.argmin(bbox[:, 1] - bbox[:, 0]))
     main = np.linspace(bbox[sa, 0] - eps, bbox[sa, 1] + eps, res)
@@ -28,20 +30,21 @@ def save_mc_mesh(f: FTheta, out: Path, points: np.ndarray, res: int, device: str
     shape = tuple(len(a) for a in axes)
 
     # DiGS queries the grid in float16
-    gx, gy, gz = np.meshgrid(*[a.astype(np.float16).astype(np.float64) for a in axes],
-                             indexing="ij")
-    grid = np.stack([gx.ravel(), gy.ravel(), gz.ravel()], axis=1) * scale + cp
-    grid_t = torch.from_numpy(grid.astype(np.float32)).to(device)
-    vals = []
+    ax, ay, az = (a.astype(np.float16).astype(np.float64) * half + c for a, c in zip(axes, cp))
+    yz = np.stack(np.meshgrid(ay, az, indexing="ij"), axis=-1).reshape(-1, 2)
+    slab = torch.empty(len(yz), 3, device=device)
+    slab[:, 1:] = torch.from_numpy(yz.astype(np.float32)).to(device)
+    vol = np.empty(shape, dtype=np.float32)
     with torch.no_grad():
-        for i in range(0, len(grid_t), 262144):
-            vals.append(f(grid_t[i:i + 262144]).float().cpu())
-    vol = torch.cat(vals).reshape(shape).numpy()
+        for i, x in enumerate(ax.astype(np.float32)):
+            slab[:, 0] = float(x)
+            vals = torch.cat([f(c) for c in slab.split(262144)])
+            vol[i] = vals.float().cpu().numpy().reshape(shape[1:])
     if vol.min() > 0 or vol.max() < 0:
         print("marching cubes skipped: no zero crossing in grid")
         return 0, 0
     verts, faces, _, _ = marching_cubes(vol, level=0.0, spacing=(cw, cw, cw))
-    verts = (verts + np.array([a[0] for a in axes])) * scale + cp
+    verts = ((verts + np.array([a[0] for a in axes])) * half + cp) * scale + centre
     trimesh.Trimesh(vertices=verts.astype(np.float32), faces=faces,
                     process=False).export(out)
     print(f"saved mesh (grid {shape[0]}x{shape[1]}x{shape[2]}) -> {out}")
