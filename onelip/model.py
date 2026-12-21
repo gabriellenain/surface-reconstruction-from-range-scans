@@ -81,7 +81,6 @@ class LipschitzMLP(nn.Module):
 
     @torch.no_grad()
     def geometric_init(self, radius: float, n_samples: int = 16384, seed: int = 1234) -> None:
-        """Least-squares fit of the head to ||x|| - radius (L = 0 only)."""
         device = self.head_weight.device
         g = torch.Generator(device="cpu").manual_seed(seed)
         x = ((2 * torch.rand(n_samples, 3, generator=g) - 1) * (1.5 * radius)).to(device)
@@ -94,5 +93,4 @@ class LipschitzMLP(nn.Module):
         wn = w.norm().clamp(min=1e-6)
         self.head_weight.copy_(w)
         self._head_w_buf.copy_(w / wn)
-        # forward() normalises w, so b is scaled too to keep the zero set at radius
         self.head_bias.copy_((b / wn).reshape(1))
