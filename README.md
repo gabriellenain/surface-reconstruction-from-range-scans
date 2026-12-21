@@ -24,10 +24,9 @@ Each measurement is a sensor position $c_i$ and a point $p_i$, seen along the un
 ```
 
 - **First hit.** $t_i(\theta)$ is found by sphere tracing and differentiated with the implicit function theorem.
-- **Loss.** $\rho_\delta$ is the Huber penalty. The weight $w_{\theta,i}$ is the cosine of the incidence angle, which turns the depth error into a distance to the surface. It is the only loss.
-- **Field.** $f_\theta$ is an MLP of convex potential layers with MaxMin activations, 1-Lipschitz by construction.
-- **Positional encoding.** One integer, `L`, sets the trade-off: larger values fit clean scans more closely, smaller values resist noise better.
-- **Rescaling.** Every 50 steps the field is divided by its largest sampled slope, for faster tracing. Rescaled or encoded fields are no longer formally 1-Lipschitz; `--L 0 --rescale-every 0` keeps the guarantee, up to the estimate of the layers' spectral norms.
+- **Loss.** $\rho_\delta$ is the Huber penalty. The weight $w_{\theta,i}$ is the cosine of the incidence angle, which turns the depth error into a distance to the surface.
+- **Field.** $f_\theta$ is an MLP composed of convex potential layers with MaxMin activations, 1-Lipschitz by construction.
+- **Positional encoding.**  Larger values of the PE level L fit clean scans more closely and smaller values are more robust to corruption.
 
 ## Results
 
@@ -35,11 +34,7 @@ Each measurement is a sensor position $c_i$ and a point $p_i$, seen along the un
 
 *Chamfer distance on the Surface Reconstruction Benchmark, mean over five shapes, lower is better.*
 
-- **Outliers.** With 20% outliers, `L=2` is as accurate as on the clean scans (0.12) and is the best of all the methods compared in the paper.
-- **Noise.** At the highest noise level, `L=0` is the most accurate method (0.31).
-- **Clean scans.** Some neural baselines are more accurate: 0.11 for DiGS, against 0.13 for `L=2`.
-
-The paper compares 13 baselines and also covers normal consistency, ShapeNet, ARKitScenes and KITTI.
+The paper compares 13 baselines and also covers normal consistency, ShapeNet, ARKitScenes and KITTI. Full results are available in the paper. 
 
 ## Setup
 
@@ -58,7 +53,7 @@ A scan is an `.npz` file with two arrays:
 | `o` | (N, 3) | sensor position of each measurement |
 | `p` | (N, 3) | measured point |
 
-No normals are needed. The scan is centered and scaled automatically, and the mesh is written back in the input frame. All sensors must lie outside the bounding sphere of the points, so crop large scenes around the object first. If the file has a key `obj_r`, the scan is taken as already normalized.
+No normals are needed. The scan is centered and scaled automatically and the mesh is written back in the input frame. If the file has a key `obj_r`, the scan is taken as already normalized.
 
 ## Reconstruction
 
@@ -72,7 +67,6 @@ This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settin
 
 - For heavy noise, use `--L 0`. For clean, dense scans, try `--L 6`.
 - The Huber threshold is set from the point spacing: 0.005 if the scan has outliers, 0.05 otherwise. Set it by hand with `--huber-delta`.
-- Tracing calls are replayed as CUDA graphs, which makes training 1.7 to 2 times faster on an RTX 6000. Rounding then differs slightly from plain PyTorch.
 - Sphere tracing stops after 256 iterations at most, as in our runs (the paper states 192). With rescaling, rays need 18 (`L=0`) to 43 (`L=6`) iterations on average.
 - The incidence weights are divided by their batch mean, so that they do not change the scale of the loss.
 - Meshes use 512 samples along the shortest side, as in the paper. Lower `--mesh-res` if memory is short.
