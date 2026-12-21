@@ -168,6 +168,7 @@ def make_srb(out: Path) -> None:
 
 
 # ----------------------------------------------------------- ShapeNet
+# Adapted from mesh-tools, Copyright (c) 2022 Raphael Sulzer, MIT License (licenses/mesh-tools.txt)
 
 class Rand48:
     """boost::rand48, used by CGAL to draw the sensors and the targets."""

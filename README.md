@@ -142,4 +142,4 @@ If you use this code, please cite:
 
 ## License
 
-This code is released under the [GNU Affero General Public License v3.0](LICENSE).
+This code is released under the [GNU Affero General Public License v3.0](LICENSE). The ShapeNet scanner in `prepare_data.py` is adapted from [mesh-tools](https://github.com/raphaelsulzer/mesh-tools), under the [MIT License](licenses/mesh-tools.txt).
