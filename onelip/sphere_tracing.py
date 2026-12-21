@@ -29,8 +29,8 @@ class SphereTracer:
         self.graphs = GraphedMarch(self._march, batch) if batch else None
 
     def _march(self, rays: Tensor) -> Tensor:
-        """One tracing step. The columns are o, d, t, previous t, previous f, status."""
-        od, (t, t_prev, f_prev, status) = rays[:, :6], rays[:, 6:].unbind(1)
+        """One tracing step. The columns are o, d, t, previous t, previous f, side, status."""
+        od, (t, t_prev, f_prev, side, status) = rays[:, :6], rays[:, 6:].unbind(1)
         v = self.f(od[:, :3] + t.unsqueeze(-1) * od[:, 3:])
         active = (status == ACTIVE) & (t < self.t_far)
         hit = active & (v.abs() < self.eps / self.f.output_scale)
@@ -41,8 +41,8 @@ class SphereTracer:
             active = active & ~crossed
         status = torch.where(hit, HIT, status)
         move = active & ~hit
-        state = (torch.where(move, t + v, t), torch.where(move, t, t_prev),
-                 torch.where(move, v, f_prev), status)
+        state = (torch.where(move, t + side * v, t), torch.where(move, t, t_prev),
+                 torch.where(move, v, f_prev), side, status)
         return torch.cat((od, torch.stack(state, dim=1)), dim=1)
 
     def _refine(self, rays: Tensor) -> Tensor:
@@ -80,10 +80,15 @@ class SphereTracer:
         """First hits (differentiable in the weights of f), hit mask and normals."""
         with torch.no_grad():
             zero = torch.zeros_like(t_start)
-            rays = torch.cat((o, d, torch.stack((t_start, zero, zero, zero), dim=1)), dim=1)
+            # a sensor inside the surface walks by -f, up to the first crossing
+            side = torch.ones_like(t_start)
+            idx = (t_start == 0).nonzero()[:, 0]
+            if len(idx):
+                side[idx] = torch.where(self.f(o[idx]) < 0, -1.0, 1.0)
+            rays = torch.cat((o, d, torch.stack((t_start, zero, zero, side, zero), dim=1)), dim=1)
             i = 0
             while i < self.iters:
-                idx = ((rays[:, 9] == ACTIVE) & (rays[:, 6] < self.t_far)).nonzero()[:, 0]
+                idx = ((rays[:, 10] == ACTIVE) & (rays[:, 6] < self.t_far)).nonzero()[:, 0]
                 if len(idx) == 0:
                     break
                 # finished rays are dropped after each step, or after 8 when few are left
@@ -91,10 +96,10 @@ class SphereTracer:
                 rays[idx] = (self.graphs(rays[idx], steps) if self.graphs else
                              self._march(rays[idx]))
                 i += steps
-            idx = (rays[:, 9] == CROSSED).nonzero()[:, 0]
+            idx = (rays[:, 10] == CROSSED).nonzero()[:, 0]
             if len(idx):
                 rays[idx, 6] = self._refine(rays[idx])
-            t, status = rays[:, 6].clone(), rays[:, 9]
+            t, status = rays[:, 6].clone(), rays[:, 10]
             hit = (status != ACTIVE) & (t < self.t_far) & (t >= 0)
             idx = (hit & (status == HIT)).nonzero()[:, 0]
             for _ in range(2):

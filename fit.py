@@ -29,9 +29,6 @@ def load_scan(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
         centre = 0.5 * (p.min(0) + p.max(0))
         scale = float(np.linalg.norm(p - centre, axis=1).max())
     o, p = (o - centre) / scale, (p - centre) / scale
-    inside = np.linalg.norm(o, axis=1) < R_INIT
-    if inside.any():
-        raise SystemExit(f"{inside.sum()} sensors lie inside the initial sphere; crop the scan")
     return o, p, centre, scale
 
 

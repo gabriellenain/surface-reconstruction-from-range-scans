@@ -71,10 +71,19 @@ This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settin
 - The incidence weights are divided by their batch mean, so that they do not change the scale of the loss.
 - Meshes use 512 samples along the shortest side, as in the paper. Lower `--mesh-res` if memory is short.
 
+## Evaluation
+
+```bash
+python evaluate.py runs/scan/mesh.ply gt.ply
+```
+
+This is the protocol of our SRB tables: Chamfer distance on 1M points per mesh, normal consistency on 100k, no component removed. Meshes are extracted on the same grid as [DiGS](https://github.com/Chumbyte/DiGS). With `--scan scan.npz`, distances are in the original units (`world_scale` and `world_centre` in the file).
+
 ## Code
 
 ```
 fit.py               training and mesh extraction
+evaluate.py          Chamfer distance and normal consistency
 inits/               field weights fitted to the initial sphere, for L = 2, 4, 6
 onelip/
   model.py           1-Lipschitz field, positional encoding
@@ -83,7 +92,7 @@ onelip/
   mesh_io.py         marching cubes
 ```
 
-The scripts that generate the benchmark scans and the paper's evaluation are not included.
+The scripts that generate the benchmark scans are not included.
 
 ## Acknowledgments and Citation
 
