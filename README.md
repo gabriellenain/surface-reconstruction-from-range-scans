@@ -81,7 +81,7 @@ Please cite the original datasets if you use these scans.
 python fit.py scan.npz --out runs/scan
 ```
 
-This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settings `config.json`. The defaults are the settings used for `L=2` in the paper.
+This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settings `config.json`. The defaults are the settings given in the paper for `L=2`.
 
 Settings of the paper for `L=2`:
 
@@ -98,7 +98,6 @@ python fit.py data/arkitscenes/sofa.npz --out runs/sofa --huber-delta 0.016 --no
 
 - For heavy noise, use `--L 0`. For clean, dense scans, try `--L 6`.
 - The Huber threshold is set from the point spacing: 0.005 if the scan has outliers, 0.05 otherwise. Set it by hand with `--huber-delta`.
-- Sphere tracing stops after 256 iterations at most, as in our runs (the paper states 192). With rescaling, rays need 18 (`L=0`) to 43 (`L=6`) iterations on average.
 - The incidence weights are divided by their batch mean, so that they do not change the scale of the loss.
 - Meshes use 512 samples along the shortest side, as in the paper. Lower `--mesh-res` if memory is short.
 

@@ -23,7 +23,7 @@ class SphereTracer:
 
     On a GPU, `batch` (the number of rays per call) turns on the CUDA-graph version."""
 
-    def __init__(self, f: LipschitzMLP, t_far: float, eps: float = 5e-4, iters: int = 256,
+    def __init__(self, f: LipschitzMLP, t_far: float, eps: float = 5e-4, iters: int = 192,
                  batch: int | None = None) -> None:
         self.f, self.t_far, self.eps, self.iters = f, t_far, eps, iters
         self.graphs = GraphedMarch(self._march, batch) if batch else None
