@@ -1,12 +1,9 @@
-"""Tracing steps as compiled CUDA graphs."""
 from __future__ import annotations
-
 import torch
 from torch import Tensor
 
 
 class GraphedMarch:
-    """Replays calls of fn on a batch of rays, padded to a few fixed sizes."""
 
     def __init__(self, fn, batch: int) -> None:
         self.fn = fn
@@ -43,6 +40,6 @@ class GraphedMarch:
             self._capture(size, steps, rays.shape[1], rays.device)
         buf, out, graph = self.graphs[size, steps]
         buf[:n] = rays
-        buf[n:, -1] = 1             # padding rows do not move
+        buf[n:, -1] = 1           
         graph.replay()
         return out[:n]
