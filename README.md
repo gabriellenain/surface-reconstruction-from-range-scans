@@ -55,6 +55,26 @@ A scan is an `.npz` file with two arrays:
 
 No normals are needed. The scan is centered and scaled automatically and the mesh is written back in the input frame. If the file has a key `obj_r`, the scan is taken as already normalized.
 
+### Scans of the paper
+
+| Dataset | Content | How to get it |
+|:--|:--|:--|
+| SRB | 5 shapes: scanner noise 0, 0.125, 0.25, 0.5, 0.75, 1; outliers 0, 5, 10, 20%; 10% ray-aligned outliers | `python prepare_data.py srb` |
+| ShapeNet | 65 shapes, 3K points: isotropic and ray-aligned noise | `python prepare_data.py shapenet` |
+| ARKitScenes | sofa, 2.34M iPad LiDAR points, with the FARO reference | [arkitscenes.zip](https://github.com/gabriellenain/surface-reconstruction-from-range-scans/releases/download/data-v1/arkitscenes.zip) (69 MB) |
+| KITTI | static urban block, 811K points | [kitti.zip](https://github.com/gabriellenain/surface-reconstruction-from-range-scans/releases/download/data-v1/kitti.zip) (12 MB) |
+
+`prepare_data.py` downloads the original data from its authors and rebuilds our scans, with the reference meshes, in `data/`. It only fetches the files it needs. Unzip the two archives in `data/` as well.
+
+Sources and terms of use:
+
+- **SRB.** The shapes are from [Berger et al.](https://doi.org/10.1145/2451236.2451246). The clean scans and the scans at noise 1 are from the [DSR benchmark](https://github.com/raphaelsulzer/dsr-benchmark) of Sulzer et al. We made the other noise levels and the outliers.
+- **ShapeNet.** We scan the watertight meshes of [Occupancy Networks](https://github.com/autonomousvision/occupancy_networks), as the scanner of [mesh-tools](https://github.com/raphaelsulzer/mesh-tools) does. You must accept the [ShapeNet terms](https://shapenet.org/terms) (non-commercial research and education).
+- **ARKitScenes.** Cropped from capture 47334105 of [ARKitScenes](https://github.com/apple/ARKitScenes), under [Apple's license](https://github.com/apple/ARKitScenes/blob/main/LICENSE).
+- **KITTI.** Cropped and filtered from drive 2011_09_26_drive_0009 of [KITTI Raw](https://www.cvlibs.net/datasets/kitti/), under [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/).
+
+Please cite the original datasets if you use these scans.
+
 ## Reconstruction
 
 ```bash
@@ -62,6 +82,17 @@ python fit.py scan.npz --out runs/scan
 ```
 
 This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settings `config.json`. The defaults are the settings used for `L=2` in the paper.
+
+Settings of the paper for `L=2`:
+
+```bash
+# SRB
+python fit.py data/srb/noise/gargoyle_1.npz --out runs/gargoyle
+# ShapeNet
+python fit.py data/shapenet/isotropic/<name>.npz --out runs/<name> --steps 5000 --batch 16384 --huber-delta 0.05 --miss-weight 5
+# ARKitScenes
+python fit.py data/arkitscenes/sofa.npz --out runs/sofa --huber-delta 0.016 --no-cos-weight
+```
 
 ### Good to know
 
@@ -84,6 +115,8 @@ This is the protocol of our SRB tables: Chamfer distance on 1M points per mesh a
 ```
 fit.py               training and mesh extraction
 evaluate.py          Chamfer distance and normal consistency
+prepare_data.py      SRB and ShapeNet scans of the paper
+shapenet_models.txt  the 65 ShapeNet test shapes
 inits/               field weights fitted to the initial sphere, for L = 2, 4, 6
 onelip/
   model.py           1-Lipschitz field, positional encoding

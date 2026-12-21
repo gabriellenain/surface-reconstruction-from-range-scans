@@ -86,7 +86,7 @@ def fit(o: torch.Tensor, p: torch.Tensor, args) -> torch.nn.Module:
         for group in opt.param_groups:
             group["lr"] = learning_rate(step, args.steps, args.lr, args.warmup)
 
-        if batch < n:
+        if batch != n:
             idx = torch.randint(0, n, (batch,), device=device)
             ob, db, tb, ts = o[idx], d[idx], t_obs[idx], t_start[idx]
         else:
@@ -97,9 +97,13 @@ def fit(o: torch.Tensor, p: torch.Tensor, args) -> torch.nn.Module:
         valid = hit & (cos > args.grazing_cos)
         if not valid.any():
             raise RuntimeError(f"no ray hits the surface at step {step}")
-        w = cos[valid]
-        r = residual[valid] * (w / w.mean().clamp_min(1e-6))
+        r = residual[valid]
+        if not args.no_cos_weight:
+            r = r * (cos[valid] / cos[valid].mean().clamp_min(1e-6))
         loss = F.huber_loss(r, torch.zeros_like(r), delta=args.huber_delta)
+        if args.miss_weight and not hit.all():
+            p_miss = (ob + tb.unsqueeze(-1) * db)[~hit]
+            loss = loss + args.miss_weight * (f(p_miss) * f.output_scale).square().mean()
 
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -119,6 +123,9 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--L", type=int, default=2, help="positional encoding level: 0, 2, 4 or 6")
     ap.add_argument("--huber-delta", type=float, help="default: chosen from the point spacing")
+    ap.add_argument("--no-cos-weight", action="store_true", help="do not weight by the incidence")
+    ap.add_argument("--miss-weight", type=float, default=0.0,
+                    help="weight of f(p)^2 on the rays that miss the surface")
     ap.add_argument("--lr", type=float, help="default: 1e-4 for L=0, 1e-2 for L>0")
     ap.add_argument("--steps", type=int, default=25000)
     ap.add_argument("--warmup", type=int, default=500)
