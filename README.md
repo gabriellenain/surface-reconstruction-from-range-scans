@@ -34,7 +34,7 @@ Each measurement is a sensor position $c_i$ and a point $p_i$, seen along the un
 
 *Chamfer distance on the Surface Reconstruction Benchmark, mean over five shapes, lower is better.*
 
-The paper compares 13 baselines and also covers normal consistency, ShapeNet, ARKitScenes and KITTI. Full results are available in the paper. 
+The paper compares 13 baselines and also covers ShapeNet, ARKitScenes and KITTI datasets. Full results are available in the paper. 
 
 ## Setup
 
@@ -77,7 +77,7 @@ This writes the mesh `runs/scan/mesh.ply`, the weights `field.pt` and the settin
 python evaluate.py runs/scan/mesh.ply gt.ply
 ```
 
-This is the protocol of our SRB tables: Chamfer distance on 1M points per mesh, normal consistency on 100k, no component removed. Meshes are extracted on the same grid as [DiGS](https://github.com/Chumbyte/DiGS). With `--scan scan.npz`, distances are in the original units (`world_scale` and `world_centre` in the file).
+This is the protocol of our SRB tables: Chamfer distance on 1M points per mesh and normal consistency on 100k. Meshes are extracted on the same grid as [DiGS](https://github.com/Chumbyte/DiGS). With `--scan scan.npz`, distances are in the original units (`world_scale` and `world_centre` in the file).
 
 ## Code
 
@@ -91,8 +91,6 @@ onelip/
   trace_graph.py     CUDA-graph replay of the tracing calls
   mesh_io.py         marching cubes
 ```
-
-The scripts that generate the benchmark scans are not included.
 
 ## Acknowledgments and Citation
 
