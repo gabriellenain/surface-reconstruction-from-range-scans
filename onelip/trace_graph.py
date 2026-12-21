@@ -9,7 +9,6 @@ class GraphedMarch:
         self.fn = fn
         self.sizes = sorted({(batch * q) >> (k + 3) for k in range(7) for q in (5, 6, 7, 8)} - {0})
         self.graphs: dict[tuple[int, int], tuple[Tensor, Tensor, torch.cuda.CUDAGraph]] = {}
-        # one compiled version per size; torch keeps only 8 by default
         torch.compiler.reset()
         torch._dynamo.config.cache_size_limit = max(64, torch._dynamo.config.cache_size_limit)
         self.compiled = torch.compile(fn, dynamic=False)
