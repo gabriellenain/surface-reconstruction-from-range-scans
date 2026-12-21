@@ -1,5 +1,7 @@
 # Surface Reconstruction from Range Scans under Visibility Constraints
 
+### ICLR 2027
+
 ![Reconstructions from noisy scans, scans with outliers, and real LiDAR](assets/teaser.jpg)
 
 **[Paper](https://arxiv.org/abs/2610.18005)** | **[Project page](https://gabriellenain.github.io/visibility-recon/)**
@@ -7,7 +9,7 @@
 [Gabriel Lenain](https://gabriellenain.github.io/)<sup>1,2</sup>, [Edmond Boyer](https://eboyerfr.github.io/)<sup>3</sup>, [Jean Ponce](https://www.di.ens.fr/~ponce/)<sup>2,4</sup>\
 <sup>1</sup>Inria Paris, <sup>2</sup>École normale supérieure (ENS-PSL), <sup>3</sup>Univ. Grenoble Alpes, Inria, CNRS, Grenoble INP, LJK, <sup>4</sup>New York University
 
-Official implementation of the paper "Surface Reconstruction from Range Scans under Visibility Constraints".
+Official implementation of the paper "Surface Reconstruction from Range Scans under Visibility Constraints", accepted to ICLR 2027.
 
 Abstract:
 *Surface reconstruction from range scans is challenging in the presence of noise and outliers, as fidelity to observations must be balanced against sensitivity to measurement errors. Yet, most neural approaches discard the sensor positions and corresponding visibility information, compensating for this loss with geometric priors or regularization terms. We instead formulate surface reconstruction as robust regression of the predicted first surface intersection along each acquisition ray against its measured depth, which penalizes predicted surface intersections within the segment between the sensor and the observed point. We represent the surface as the zero set of a 1-Lipschitz multi-layer perceptron, allowing the use of linearly convergent sphere tracing to compute the first hit, and use a robust Huber loss for regression. Our formulation requires neither oriented normals, sampled off-surface points, nor an eikonal loss. Comparisons with the state of the art on synthetic and real data with varying levels of noise and outlier contamination demonstrate competitive performance on clean data and much improved fidelity and robustness under even moderate corruption. Our analysis further confirms a trade-off between fidelity and robustness: greater fitting capacity improves data fidelity in the clean case but increases sensitivity to the measurement errors inherent in real acquisitions, with a sweet spot typically emerging at intermediate capacity.*
@@ -29,24 +31,15 @@ Each measurement is a sensor position $c_i$ and a point $p_i$, seen along the un
 
 ## Results
 
-Chamfer distance on the Surface Reconstruction Benchmark, as reported in the paper (mean over five shapes, lower is better).
+![Chamfer distance against scanner noise and outlier fraction](assets/robustness.png)
 
-| Method | Clean ($\lambda=0$) | Noise ($\lambda=1$) | Clean ($\alpha=0$) | Outliers ($\alpha=0.2$) |
-|:--|:-:|:-:|:-:|:-:|
-| **Ours** (`L=0`) | 0.163 | **0.310** | 0.155 | 0.173 |
-| **Ours** (`L=2`) | 0.127 | 0.381 | 0.119 | **0.122** |
-| **Ours** (`L=6`) | 0.133 | 0.542 | 0.127 | 0.414 |
-| DiGS | **0.108** | 0.610 | 0.106 | 2.927 |
-| NSH | 0.115 | 0.503 | **0.101** | 1.544 |
-| StEik | 0.113 | 0.534 | 0.110 | 3.263 |
-| HotSpot | 0.127 | 0.591 | 0.135 | 2.835 |
-| DiffCD | 0.128 | 0.415 | 0.123 | 3.354 |
-| Neural-Pull | 0.208 | 0.450 | 0.169 | 3.420 |
-| SPSR | 0.204 | 0.358 | 0.187 | 4.917 |
-| iPSR | 0.162 | 0.342 | 0.150 | 2.922 |
-| Labatut et al. | 0.137 | 0.410 | 0.128 | 0.144 |
+*Chamfer distance on the Surface Reconstruction Benchmark, mean over five shapes, lower is better.*
 
-The noise and outlier scans have different ray sets, hence the two clean columns. The paper has the remaining baselines, normal consistency, ShapeNet, ARKitScenes and KITTI.
+- **Outliers.** With 20% outliers, `L=2` is as accurate as on the clean scans (0.12) and is the best of all the methods compared in the paper.
+- **Noise.** At the highest noise level, `L=0` is the most accurate method (0.31).
+- **Clean scans.** Some neural baselines are more accurate: 0.11 for DiGS, against 0.13 for `L=2`.
+
+The paper compares 13 baselines and also covers normal consistency, ShapeNet, ARKitScenes and KITTI.
 
 ## Setup
 
@@ -105,11 +98,11 @@ This work was supported in part by the French government under management of Age
 If you use this code, please cite:
 
 ```bibtex
-@article{lenain2026visibility,
-  title   = {Surface Reconstruction from Range Scans Under Visibility Constraints},
-  author  = {Lenain, Gabriel and Boyer, Edmond and Ponce, Jean},
-  journal = {arXiv preprint arXiv:2610.18005},
-  year    = {2026}
+@inproceedings{lenain2027visibility,
+  title     = {Surface Reconstruction from Range Scans under Visibility Constraints},
+  author    = {Lenain, Gabriel and Boyer, Edmond and Ponce, Jean},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027}
 }
 ```
 
