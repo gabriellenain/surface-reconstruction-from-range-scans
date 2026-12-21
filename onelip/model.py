@@ -1,14 +1,11 @@
-"""1-Lipschitz implicit field."""
 from __future__ import annotations
-
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
 
 class ConvexPotentialLayer(nn.Module):
-    """x - 2/||W||^2 W^T relu(Wx + b)  (Meunier et al. 2022)."""
-
+    
     def __init__(self, dim: int) -> None:
         super().__init__()
         self.weight = nn.Parameter(torch.empty(dim, dim))
@@ -47,7 +44,6 @@ class MaxMin(nn.Module):
 
 
 class LipschitzMLP(nn.Module):
-    """L is the positional encoding level (0: no encoding)."""
 
     def __init__(self, L: int = 0, hidden: int = 256, depth: int = 8) -> None:
         super().__init__()
